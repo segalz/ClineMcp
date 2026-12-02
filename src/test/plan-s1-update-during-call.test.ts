@@ -9,6 +9,7 @@ import { CliStateManager, readStateFile } from "../clistate.js";
 // still preparing or running (before it registers in the settings journal), and a deferred update must run
 // once the bridge is idle again.
 
+process.env.CLINE_BRIDGE_AUTO_UPDATE = "1"; // automatic updates are opt-in
 const root = await mkdtemp(path.join(os.tmpdir(), "cline-s1-test-"));
 after(async () => { await rm(root, { recursive: true, force: true }).catch(() => {}); });
 

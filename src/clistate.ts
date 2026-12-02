@@ -58,6 +58,7 @@ export interface CliReplyStatus {
   version: string;
   latest?: string;
   failed?: { version: string; reason: string };
+  auto_update?: "off";
 }
 
 export const DAILY_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -220,6 +221,18 @@ export function isVersionOfferable(
   return true;
 }
 
+/**
+ * Automatic CLI installs are opt-in: true only when
+ * `CLINE_BRIDGE_AUTO_UPDATE`, trimmed and lower-cased, is `1` or `true`.
+ * Read from `process.env` on every call.
+ */
+export function autoUpdateEnabled(): boolean {
+  const value = process.env.CLINE_BRIDGE_AUTO_UPDATE;
+  if (value === undefined) return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === "1" || normalized === "true";
+}
+
 export interface NpmCommandResult {
   stdout: string;
   stderr: string;
@@ -258,6 +271,8 @@ export interface CliStateDeps {
   pingModel?: (input: ClinePingInput, signal?: AbortSignal, deps?: ClineDependencies) => Promise<ClinePingResult>;
   /** Extra ClineDependencies passed to default clinePing during self-check. */
   pingDeps?: ClineDependencies;
+  /** When true, `checkForUpdates` ignores the 24 h limit and throws on failure instead of recording it silently. */
+  forceCheck?: boolean;
 }
 
 const pendingMachineIds = new Map<string, string>();
@@ -512,6 +527,9 @@ export function formatCliReplyStatus(state: BridgeStateFile): CliReplyStatus {
       reason: lastFailed.reason
     };
   }
+  if (state.cli.update_state === "update_available" && !autoUpdateEnabled()) {
+    out.auto_update = "off";
+  }
   return out;
 }
 
@@ -753,6 +771,7 @@ export class CliStateManager {
   }
 
   private startBackgroundUpdate(deps: CliStateDeps): void {
+    if (!autoUpdateEnabled()) return;
     const prev = this.backgroundPromise;
     const bg: Promise<void> = (async () => {
       if (prev) await prev.catch(() => {});
@@ -910,6 +929,7 @@ export class CliStateManager {
     }
     const statePath = resolveStatePath(deps.statePath);
     const wallNow = deps.wallNow ?? Date.now;
+    const forceCheck = !!deps.forceCheck;
 
     // Claim the daily check under state lock so concurrent calls/bridges do not duplicate npm view
     let shouldRunCheck = false;
@@ -924,8 +944,9 @@ export class CliStateManager {
         }
         const nowMs = wallNow();
         const lastCheckMs = curr.cli.last_check_at ? Date.parse(curr.cli.last_check_at) : NaN;
-        if (!Number.isFinite(lastCheckMs) || nowMs - lastCheckMs >= DAILY_CHECK_INTERVAL_MS) {
-          curr.cli.last_check_at = new Date(nowMs).toISOString();
+        const due = !Number.isFinite(lastCheckMs) || nowMs - lastCheckMs >= DAILY_CHECK_INTERVAL_MS;
+        if (forceCheck || due) {
+          if (!forceCheck) curr.cli.last_check_at = new Date(nowMs).toISOString();
           shouldRunCheck = true;
         }
         return curr;
@@ -971,6 +992,7 @@ export class CliStateManager {
         },
         deps
       );
+      if (forceCheck) throw err;
     }
 
     return state;
@@ -1355,7 +1377,11 @@ export class CliStateManager {
       if (checkDue && state.cli.update_state !== "updating") {
         const bg: Promise<void> = (async () => {
           const afterCheck = await this.checkForUpdates(deps);
-          if (!this.shuttingDown && afterCheck.cli.update_state === "update_available") {
+          if (
+            !this.shuttingDown &&
+            afterCheck.cli.update_state === "update_available" &&
+            autoUpdateEnabled()
+          ) {
             if (this.activeCalls > 0) this.updatePending = true;
             else await this.runSafeUpdate(deps);
           }
@@ -1365,7 +1391,7 @@ export class CliStateManager {
             if (this.backgroundPromise === bg) this.backgroundPromise = undefined;
           });
         this.backgroundPromise = bg;
-      } else if (state.cli.update_state === "update_available") {
+      } else if (autoUpdateEnabled() && state.cli.update_state === "update_available") {
         if (this.activeCalls > 0) {
           this.updatePending = true;
         } else {

@@ -149,7 +149,7 @@ It is only the system under test, reached through the bridge's MCP tools in `n.L
 |---|---|---|
 | 7.1 | `mcp-model-picker`: replace the `cline-default` model entry with explicit model IDs; add a separate backend `cline-task` for async tasks; map bridge errors to `error_kind` (`timeout`, `quota` with `retry_after_s`, `crash`; cancelled is not a failure). | Picker returns an explicit Cline model. |
 | 7.2 | `mcp-model-picker`: read free Cline models from the bridge catalog (Stage 3) instead of `globalState.json`, which holds stale IDs. | Picker shows `cline-free/...` IDs. |
-| 7.3 | Update the invocation contract in `C:\Users\segal\.claude\CLAUDE.md` (model now required, new tools) and the bridge `README.md`. | Docs match the tools. |
+| 7.3 | Update the invocation contract in `~\.claude\CLAUDE.md` (model now required, new tools) and the bridge `README.md`. | Docs match the tools. |
 | 7.R | Code review of the model-picker diff. | No open blocking findings. |
 | 7.L | Live: `pick` for an analysis task returns an explicit `cline-free/...` model; calling the bridge with it succeeds; `log_run` records the outcome. | End-to-end flow works. |
 

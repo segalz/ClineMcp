@@ -32,6 +32,7 @@ import { acquireSettingsMutex, DEFAULT_LOCK_TIMEOUT_MS, withProviderOverride } f
 import { buildEntry, readStatusEntry, resolveCatalogPath, resolveStatusPath, writeStatusEntry } from "../status.js";
 
 const root = await mkdtemp(path.join(os.tmpdir(), "cline-clistate-test-"));
+process.env.CLINE_BRIDGE_AUTO_UPDATE = "1"; // these tests cover the opted-in automatic update
 process.env.CLINE_MCP_STATE_PATH = path.join(root, "default-state.json");
 process.env.CLINE_MCP_CATALOG_PATH = path.join(root, "default-catalog.json");
 process.env.CLINE_MCP_STATUS_PATH = path.join(root, "default-status.json");

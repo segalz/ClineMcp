@@ -18,8 +18,8 @@ Parts of the system and how they connect:
   `log_run` records outcomes, `backend_status` reports health and quota; discovery is dynamic; free OpenCode models
   are trusted for writes only with a fresh seed measurement (`write_ok`, `SEED_FRESHNESS` = 7 days).
 - **agent-intern** (`C:\Develop\agent-intern`, local fork of upstream): Codex, AGY (Gemini), Grok.
-- **Rules**: global `C:\Users\segal\.claude\CLAUDE.md`, `mcp-model-picker/docs/SUPERVISOR.md`, and the auto-memory
-  in `C:\Users\segal\.claude\projects\C--Develop-ClineMcp\memory\`.
+- **Rules**: global `~\.claude\CLAUDE.md`, `mcp-model-picker/docs/SUPERVISOR.md`, and the auto-memory
+  in `~\.claude\projects\C--Develop-ClineMcp\memory\`.
 
 **The loop that should work:** Claude asks `pick` → free bridge for analysis and S/M edits → outcome and tokens to
 `log_run` → `pick` learns → better routing. The review found it broken at several points (P below); fixing those

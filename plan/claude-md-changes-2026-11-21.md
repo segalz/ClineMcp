@@ -1,6 +1,6 @@
 # Proposed CLAUDE.md changes (after-bridges A2-A5), waiting for the owner's approval
 
-Target: `C:\Users\segal\.claude\CLAUDE.md`. Back it up first (`CLAUDE.md.bak-2026-11-21`). Each item replaces one existing line or adds one; nothing else changes.
+Target: `~\.claude\CLAUDE.md`. Back it up first (`CLAUDE.md.bak-2026-11-21`). Each item replaces one existing line or adds one; nothing else changes.
 
 1. **Retired example id** (Invocation contract, OpenCode analysis example): `opencode/glm-5.3-flash-free` → `opencode/deepseek-v4.1-flash-free`. That model is no longer free.
 2. **verify** (bullet "npm/npx work. On OpenCode, other .cmd/.bat commands are refused."), replaced by:

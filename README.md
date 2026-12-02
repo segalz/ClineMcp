@@ -263,7 +263,7 @@ Consecutive rate limits on the same provider and model use cooldowns of 1, 3, 10
 | Free-model snapshot | `~/.cline-mcp/catalog.json` | `CLINE_MCP_CATALOG_PATH` |
 | Traces | OS temp directory's `cline-tasks/<runId>` | `CLINE_MCP_TRACE_DIR` |
 
-CLI state records installed/catalog versions, update status, check time, previous version and failed versions. On tool calls, a due version check (at most daily) can start background `npm view cline version`; an eligible update runs when the settings journal has no live runs. The settings mutex covers install, on-disk version verification, catalog reload, self-check pings of up to three candidates and any rollback. Failed updates attempt rollback when the previous version is known; rollback failure is reported as `broken`. State is `ok | update_available | updating | rolled_back | broken`, and recorded failed versions constrain later offers. Version checks have a 30-second timeout; install/rollback commands have a 300-second timeout. This is automatic bridge behavior, not Cline's own updater.
+CLI state records installed/catalog versions, update status, check time, previous version and failed versions. On tool calls, a due version check (at most daily) runs `npm view cline version` in the background. Automatic installs are opt-in: an eligible update is installed only when `CLINE_BRIDGE_AUTO_UPDATE` is `1` or `true` (default off). When a newer version is waiting and automatic updates are off, replies attach `cli` with `auto_update: "off"`. The settings mutex covers install, on-disk version verification, catalog reload, self-check pings of up to three candidates and any rollback. Failed updates attempt rollback when the previous version is known; rollback failure is reported as `broken`. State is `ok | update_available | updating | rolled_back | broken`, and recorded failed versions constrain later offers. Version checks have a 30-second timeout; install/rollback commands have a 300-second timeout. This is automatic bridge behavior, not Cline's own updater.
 
 Replies attach `cli` while update state is non-OK; `cline_list_models` requests it even when OK. State read failures can omit it. Provider-settings coordination restores only the bridge-managed provider/model/reasoning selection, preserving other settings and refreshed credentials.
 
@@ -274,6 +274,14 @@ node dist/pingall.js
 ```
 
 It lists free models, refreshes status via sequential forced pings and emits a one-line JSON summary, with a 120-second overall cap. Models not reached within the cap are reported as skipped. This updates local status data; it does not serve a dashboard page or guarantee every model is available.
+
+For a manual CLI update, run after building:
+
+```powershell
+npm run update:cline
+```
+
+It checks for a newer version (ignoring the daily limit) and installs it when one is offerable, then prints one JSON line with `ok`, `outcome`, `from`, `version`, `latest` and `reason`. Outcomes `updated` and `current` exit 0 (`ok: true`); `check_failed`, `unknown_version`, `updating`, `broken`, `nothing_newer`, `rolled_back` and `busy` exit 1. Run it only when no Cline task is running: a call of another bridge that is not yet in the settings journal is invisible to the updater.
 
 ## Errors, traces and cleanup
 
