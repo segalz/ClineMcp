@@ -508,8 +508,10 @@ export async function restoreSnapshot(handle: SnapshotHandle, parent?: AbortSign
   try {
     current = (await files(root, signal)).regular;
     // check-ignore respects tracked files. A newly ignored baseline path must not be overwritten.
-    ignored = new Set(handle.manifest.length ? (await git(root, ["check-ignore", "-z", "--stdin"], signal,
-      handle.manifest.map(entry => entry.path).join("\0") + "\0", [0, 1])).toString("utf8").split("\0") : []);
+    // A path beyond a linked directory makes check-ignore exit 128; such paths are refused below as links.
+    const checkable = await pathsNotBeyondLinks(root, handle.manifest.map(entry => entry.path));
+    ignored = new Set(checkable.length ? (await git(root, ["check-ignore", "-z", "--stdin"], signal,
+      checkable.join("\0") + "\0", [0, 1])).toString("utf8").split("\0") : []);
   } catch (err) {
     if (signal.aborted) return finishPartial();
     throw err;
@@ -609,4 +611,28 @@ export async function headAndIndexIdentity(checkoutRoot: string, signal?: AbortS
   // Hash the staged entries, not the raw index bytes: `git status`, editors and Git tools rewrite the
   // index's stat cache without changing what is staged, which used to refuse restores as "index changed".
   return { head, indexHash: hash(await git(root, ["ls-files", "--stage", "-z"], signal)) };
+}
+
+/** Manifest paths ("/"-separated, relative to root) whose parent directories are not links; git check-ignore exits 128 on a path beyond a symbolic link. */
+export async function pathsNotBeyondLinks(root: string, paths: readonly string[]): Promise<string[]> {
+  const cache = new Map<string, boolean>();
+  const kept: string[] = [];
+  for (const file of paths) {
+    const parts = file.split("/");
+    let drop = false;
+    const parents: string[] = [];
+    for (let i = 0; i < parts.length - 1; i++) {
+      parents.push(parts[i]);
+      const prefix = parents.join("/");
+      let isLink = cache.get(prefix);
+      if (isLink === undefined) {
+        try { isLink = (await lstat(path.join(root, ...parents))).isSymbolicLink(); }
+        catch { isLink = false; }
+        cache.set(prefix, isLink);
+      }
+      if (isLink) { drop = true; break; }
+    }
+    if (!drop) kept.push(file);
+  }
+  return kept;
 }

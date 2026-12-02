@@ -10,6 +10,7 @@ import { access, mkdir, rm } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { existsSync, realpathSync } from "node:fs";
 import { z } from "zod";
 import { LineSplitter, TraceRecorder, type TraceInfo } from "./trace.js";
 import { createGuard, buildGuardTripMessage, type Guard, type GuardOptions, type GuardReport, type GuardVerdict } from "./guard.js";
@@ -38,6 +39,8 @@ import {
   resolveStatusPath,
   type ProviderState
 } from "./status.js";
+
+export const HUB_LATE_START_MS = 10_000;
 
 export type ThinkingLevel = "none" | "low" | "medium" | "high" | "xhigh";
 
@@ -633,11 +636,38 @@ export function windowsCommandLineLength(executable: string, args: string[]): nu
 }
 
 /** The Cline CLI entry script the runner launches (and whose install holds the model catalog). */
-export function resolveClineEntry(entryPath?: string): string | undefined {
+export interface ResolveEntryOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  execPath?: string;
+  exists?: (p: string) => boolean;
+  realpath?: (p: string) => string;
+}
+
+export function resolveClineEntry(entryPath?: string, opts: ResolveEntryOptions = {}): string | undefined {
+  const {
+    platform = process.platform,
+    env = process.env,
+    execPath = process.execPath,
+    exists = existsSync,
+    realpath = realpathSync
+  } = opts;
   if (entryPath !== undefined) return entryPath;
-  return process.platform === "win32" && process.env.APPDATA
-    ? path.join(process.env.APPDATA, "npm", "node_modules", "cline", "bin", "cline")
-    : undefined;
+  if (env.CLINE_MCP_CLINE_ENTRY) return env.CLINE_MCP_CLINE_ENTRY;
+  if (platform === "win32") {
+    return env.APPDATA ? path.win32.join(env.APPDATA, "npm", "node_modules", "cline", "bin", "cline") : undefined;
+  }
+  const a = path.posix.join(path.posix.dirname(path.posix.dirname(execPath)), "lib", "node_modules", "cline", "bin", "cline");
+  if (exists(a)) return a;
+  for (const dir of (env.PATH ?? "").split(":")) {
+    if (!dir) continue;
+    const c = path.posix.join(dir, "cline");
+    if (!exists(c)) continue;
+    let r: string;
+    try { r = realpath(c); } catch { continue; }
+    if (r.endsWith("/node_modules/cline/bin/cline")) return r;
+  }
+  return undefined;
 }
 
 export const MISSING_SELECTION_MESSAGE =
@@ -732,21 +762,38 @@ export async function stopDedicatedHub(port: number, deps: HubStopDeps, budget?:
   const alive: number[] = [];
   try {
     if (!await hubDetected()) {
-      await new Promise<void>(resolve => {
-        const wait = remaining(300);
-        if (wait <= 0 || budget?.signal.aborted) { resolve(); return; }
-        const wake = () => { clearTimeout(timer); budget?.signal.removeEventListener("abort", wake); resolve(); };
-        const timer = setTimeout(wake, wait);
-        budget?.signal.addEventListener("abort", wake, { once: true });
-      });
-      if (!await hubDetected()) return;
+      if (process.platform === "win32") {
+        await new Promise<void>(resolve => {
+          const wait = remaining(300);
+          if (wait <= 0 || budget?.signal.aborted) { resolve(); return; }
+          const wake = () => { clearTimeout(timer); budget?.signal.removeEventListener("abort", wake); resolve(); };
+          const timer = setTimeout(wake, wait);
+          budget?.signal.addEventListener("abort", wake, { once: true });
+        });
+        if (!await hubDetected()) return;
+      } else {
+        // A slow machine starts the daemon seconds after the CLI ends (3.2 s measured on zvi-old-lap).
+        const until = now() + HUB_LATE_START_MS;
+        let found = false;
+        while (!found && now() < until && !budget?.signal.aborted && remaining(Infinity) > 0) {
+          await new Promise<void>(resolve => {
+            const wait = remaining(Math.min(250, Math.max(0, until - now())));
+            if (wait <= 0 || budget?.signal.aborted) { resolve(); return; }
+            const wake = () => { clearTimeout(timer); budget?.signal.removeEventListener("abort", wake); resolve(); };
+            const timer = setTimeout(wake, wait);
+            budget?.signal.addEventListener("abort", wake, { once: true });
+          });
+          found = await hubDetected();
+        }
+        if (!found) return;
+      }
     }
     check();
     const stopped = deps.runHubStop
       ? await bounded(deps.runHubStop(remaining(PROCESS_QUERY_TIMEOUT_MS), budget?.signal)).catch(() => false)
       : undefined;
     if (stopped !== false && !await isListening()) return;
-    if (process.platform === "win32") {
+    if (process.platform === "win32" || process.platform === "linux") {
       const listProcesses = deps.listProcesses ?? listClineProcesses;
       const processes = await bounded(listProcesses(remaining(PROCESS_TABLE_TIMEOUT_MS), budget?.signal)).catch(() => undefined);
       // The stop failed and the process list cannot be read: the daemon is not confirmed dead (plan S20, Gate 6).
@@ -1044,7 +1091,7 @@ async function runClineCore(input: AskClineInput, signal: AbortSignal | undefine
         throw new ClineRunError("launch_failed", "Unable to locate the local Cline CLI.");
       }
 
-      const executable = (process.platform === "win32" || deps.entryPath) ? process.execPath : "cline";
+      const executable = windowsEntry ? process.execPath : "cline";
       const backoffMs = deps.backoffMs ?? 2500;
       const updateBackoffMs = deps.updateBackoffMs ?? 2000;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 2);
@@ -1114,9 +1161,7 @@ async function runClineCore(input: AskClineInput, signal: AbortSignal | undefine
         if (cwd) args.push("--cwd", cwd);
         args.push((options.promptPreamble ?? "") + effectiveInput.prompt);
 
-        const spawnArgs = (process.platform === "win32" || deps.entryPath) && windowsEntry
-          ? [windowsEntry, ...args]
-          : args;
+        const spawnArgs = windowsEntry ? [windowsEntry, ...args] : args;
         if (platform === "win32") {
           const length = windowsCommandLineLength(executable, spawnArgs);
           if (length > WINDOWS_COMMAND_LINE_LIMIT) {

@@ -30,7 +30,7 @@ process.env.CLINE_PROVIDER_SETTINGS_PATH = path.join(root, "providers.json");
 process.env.CLINE_MCP_CATALOG_PATH = path.join(root, "catalog.json");
 process.env.CLINE_MCP_STATE_PATH = path.join(root, "state.json");
 process.env.CLINE_MCP_TRACE_DIR = path.join(root, "traces");
-after(() => rm(root, { recursive: true, force: true }));
+after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 let counter = 0;
 const traceBase = () => path.join(root, `traces-${++counter}`);
@@ -217,10 +217,11 @@ test("runner: repeated edit failures trip loop guard, kill process once, attach 
     return child;
   };
 
+  const killSignals: Array<NodeJS.Signals | undefined> = [];
   const mockKillTree = (pid: number, sig?: NodeJS.Signals) => {
     killTreeCalls++;
+    killSignals.push(sig);
     assert.equal(pid, 98765);
-    assert.equal(sig, process.platform === "win32" ? "SIGKILL" : "SIGTERM");
   };
 
   let caughtError: any;
@@ -249,7 +250,9 @@ test("runner: repeated edit failures trip loop guard, kill process once, attach 
   assert.equal(caughtError.kind, "loop_detected");
   assert.equal(caughtError.attempts, 1, "never retried (attempts = 1)");
   assert.equal(spawnCalls, 1, "process spawned only once");
-  assert.equal(killTreeCalls, 1, "killTree called exactly once");
+  // Windows: one taskkill /F. POSIX: SIGTERM to the group, then SIGKILL after the grace period (this fake never exits).
+  assert.deepEqual(killSignals, process.platform === "win32" ? ["SIGKILL"] : ["SIGTERM", "SIGKILL"], "kill sequence");
+  assert.equal(killTreeCalls, killSignals.length);
 
   // 2. Short message formatted
   assert.match(caughtError.message, /Stopped by the bridge: 3 failed edits on src\/app\.ts within 10 tool calls/);
@@ -287,6 +290,7 @@ test("runner: repeated edit failures trip loop guard, kill process once, attach 
 test("runner: budget_exceeded trips when maxToolCalls exceeded", async () => {
   let spawnCalls = 0;
   let killTreeCalls = 0;
+  const killSignals: Array<NodeJS.Signals | undefined> = [];
   const tBase = traceBase();
 
   const mockSpawn = (_exe: string, _args: string[]) => {
@@ -364,7 +368,7 @@ test("runner: budget_exceeded trips when maxToolCalls exceeded", async () => {
         guard: { maxToolCalls: 2 },
         deps: {
           spawn: mockSpawn as any,
-          killTree: () => { killTreeCalls++; },
+          killTree: (_pid: number, sig?: NodeJS.Signals) => { killTreeCalls++; killSignals.push(sig); },
           entryPath: "fake/path/cline",
           traceBase: tBase,
           access: async () => {}
@@ -379,7 +383,9 @@ test("runner: budget_exceeded trips when maxToolCalls exceeded", async () => {
   assert.equal(caughtError.kind, "budget_exceeded");
   assert.equal(caughtError.attempts, 1);
   assert.equal(spawnCalls, 1);
-  assert.equal(killTreeCalls, 1);
+  // Windows: one taskkill /F. POSIX: SIGTERM to the group, then SIGKILL after the grace period (this fake never exits).
+  assert.deepEqual(killSignals, process.platform === "win32" ? ["SIGKILL"] : ["SIGTERM", "SIGKILL"], "kill sequence");
+  assert.equal(killTreeCalls, killSignals.length);
   assert.match(caughtError.message, /tool-call budget exceeded/);
   assert.equal(caughtError.guard?.kind, "budget_exceeded");
   assert.equal(caughtError.guard?.totalToolCalls, 3);
@@ -550,9 +556,10 @@ test("tasks: run ending in loop_detected transitions to input_required with brid
   assert.equal(finalRes.log_run_hint?.ok, true);
 });
 
-test("tasks: second trip in resumed run stops in input_required again without auto-resume", async () => {
+test("tasks: second trip in resumed run stops in input_required again without auto-resume", async (t) => {
   const c = controllable();
   const m = new TaskManager({ runners: { ask: c.runner }, traceBase: traceBase() });
+  t.after(() => m.shutdown());
 
   const started = m.start({
     mode: "ask",
@@ -630,9 +637,10 @@ test("tasks: second trip in resumed run stops in input_required again without au
   assert.equal(s3.run, 3);
 });
 
-test("tasks: normal task run completes untouched", async () => {
+test("tasks: normal task run completes untouched", async (t) => {
   const c = controllable();
   const m = new TaskManager({ runners: { ask: c.runner }, traceBase: traceBase() });
+  t.after(() => m.shutdown());
 
   const started = m.start({ mode: "ask", prompt: "clean run", ...sel });
   await c.runs[0].finish("All clean without trips.");
@@ -710,9 +718,10 @@ test("P2 resume content: resumed context includes tool + target, last errors (<=
   );
 });
 
-test("P2 resume budget: reserves room for guard notice in minimum check and compacts guard report when prompt is tight", async () => {
+test("P2 resume budget: reserves room for guard notice in minimum check and compacts guard report when prompt is tight", async (t) => {
   const c = controllable();
   const m = new TaskManager({ runners: { ask: c.runner }, traceBase: traceBase() });
+  t.after(() => m.shutdown());
 
   // Start with a large original prompt
   const started = m.start({
