@@ -162,14 +162,18 @@ export async function confirmTreeDead(rootPid: number, opts: ConfirmTreeDeadOpti
   if (platform !== "win32") {
     // The process group outlives its leader while members live, and its ID is not reused meanwhile.
     const groupAlive = () => isAlive(-rootPid);
+    let killSent = false;
     // Let a SIGTERM sent by the caller take effect before escalating.
     if (opts.firstPollMs && remaining() > 0) await pause(opts.firstPollMs);
     while (remaining() > 0) {
       await pause();
       if (!opts.isRootAlive() && !groupAlive()) return { confirmed: true, alive: [] };
       killRoot();
+      killSent = true;
     }
     if (!opts.isRootAlive() && !groupAlive()) return { confirmed: true, alive: [] };
+    // A cap shorter than the first wait can end before any kill: never give up without one.
+    if (!killSent) killRoot();
     return { confirmed: false, alive: [rootPid] };
   }
 

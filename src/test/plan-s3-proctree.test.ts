@@ -125,3 +125,17 @@ for (const { capMs, slowReadMs, expectedReadMs } of [
     assert.ok(Date.now() - START <= capMs, `took ${Date.now() - START} ms (cap ${capMs} ms)`);
   });
 }
+
+test("posix: a cap that runs out during the first wait still sends one kill before giving up", async () => {
+  let late = false;
+  setTimeout(() => { late = true; }, 0);
+  let kills = 0;
+  const result = await confirmTreeDead(4242, {
+    capMs: 50, firstPollMs: 500, platform: "linux", rootStartedMs: START,
+    now: () => late ? 1_000 : 0,
+    isRootAlive: () => true, isAlive: () => true,
+    killRoot: () => { kills++; }
+  });
+  assert.equal(kills, 1);
+  assert.deepEqual(result, { confirmed: false, alive: [4242] });
+});
