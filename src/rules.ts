@@ -6,7 +6,8 @@ export const WORKING_RULES = [
   "3. If a Code map is given, its names and line numbers are exact for HEAD: use them directly and do not re-verify them.",
   "4. When you must read, read a file under about 600 lines whole in one call; for a longer file read only the ranges you need, each at least 200 lines. Never page through a file in small slices and never re-read lines you already have.",
   "5. Never repeat a failing call. After 2 failures on the same file or command, change approach or stop and report what failed.",
-  "6. Stop as soon as the requested output is complete and follow the requested output format exactly."
+  "6. Stop as soon as the requested output is complete and follow the requested output format exactly.",
+  "7. If you end with submit_and_exit, first write the complete requested output as normal message text in that same step. Its summary is not the answer."
 ].join("\n");
 
 export function buildEnvironmentLine(cwd: string, mode: "workspace" | "edits", platform: NodeJS.Platform = process.platform): string {

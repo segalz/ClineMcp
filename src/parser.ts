@@ -90,6 +90,41 @@ function terminalEvent(event: JsonObject): TerminalEvent {
   return undefined;
 }
 
+/**
+ * Cline ends a run with the submit_and_exit tool and then reports only that tool's summary as the final text. This
+ * keeps the main agent's visible answer from the submitting step (or the step before it, when that one used no tool)
+ * so it can replace the summary. Text beside another tool is narration, and reasoning is never kept.
+ */
+class SubmittedAnswer {
+  private step = "";
+  private previous = "";
+  private usedTool = false;
+  private submitted: { output: string; answer: string } | undefined;
+
+  observe(event: JsonObject): void {
+    const inner = event.type === "agent_event" ? object(event.event) : undefined;
+    if (!inner || inner.parentAgentId) return;
+    if (inner.type === "iteration_start") {
+      this.previous = this.usedTool ? "" : this.step || this.previous;
+      this.step = "";
+      this.usedTool = false;
+    } else if (inner.type === "content_end" && inner.contentType === "text" && typeof inner.text === "string") {
+      this.step = [this.step, inner.text.trim()].filter(Boolean).join("\n\n");
+    } else if (inner.type === "content_end" && inner.contentType === "tool") {
+      if (inner.toolName !== "submit_and_exit") this.usedTool = true;
+      else if (typeof inner.output === "string") {
+        this.submitted = { output: inner.output.trim(), answer: this.usedTool ? "" : this.step || this.previous };
+      }
+    }
+  }
+
+  /** The result with the full answer, when its text is only the submission summary and an answer was written. */
+  apply(result: ClineFinalResult): ClineFinalResult {
+    return this.submitted?.answer && result.text.trim() === this.submitted.output
+      ? { ...result, text: this.submitted.answer } : result;
+  }
+}
+
 /** The message of a terminal error, or undefined when it carries none (then earlier diagnostics must still count). */
 function terminalErrorText(result: JsonObject, event: JsonObject): string | undefined {
   for (const source of [result, event]) {
@@ -126,6 +161,7 @@ export function lastTerminalErrorMessage(stdout: string): string | undefined {
  */
 export function parseUsableResult(stdout: string, exitCode: number): ClineFinalResult | undefined {
   let found: ClineFinalResult | undefined;
+  const submitted = new SubmittedAnswer();
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
@@ -136,9 +172,10 @@ export function parseUsableResult(stdout: string, exitCode: number): ClineFinalR
       continue;
     }
     if (!event) continue;
+    submitted.observe(event);
     const terminal = terminalEvent(event);
     if (terminal?.kind === "error") found = undefined;
-    else if (terminal?.kind === "result" && (exitCode === 0 || terminal.completed)) found = terminal.result;
+    else if (terminal?.kind === "result" && (exitCode === 0 || terminal.completed)) found = submitted.apply(terminal.result);
   }
   return found;
 }
@@ -177,12 +214,13 @@ export function extractLastJsonlError(stdout: string, stderr: string): string | 
 }
 
 /**
- * Extracts only a terminal Cline result. Streamed assistant/reasoning events are
- * deliberately ignored so they can never be returned to an MCP client. The last terminal event wins.
+ * Extracts only a terminal Cline result. Streamed deltas and reasoning are deliberately ignored so they can never be
+ * returned to an MCP client; the one exception is the answer SubmittedAnswer restores. The last terminal event wins.
  */
 export function parseClineJsonl(jsonl: string): ClineFinalResult {
   let finalResult: ClineFinalResult | undefined;
   let hasMalformed = false;
+  const submitted = new SubmittedAnswer();
 
   for (const rawLine of jsonl.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -195,9 +233,10 @@ export function parseClineJsonl(jsonl: string): ClineFinalResult {
       hasMalformed = true;
       continue;
     }
+    submitted.observe(event);
     const terminal = terminalEvent(event);
     if (terminal?.kind === "error") finalResult = undefined;
-    else if (terminal?.kind === "result") finalResult = terminal.result;
+    else if (terminal?.kind === "result") finalResult = submitted.apply(terminal.result);
   }
 
   if (hasMalformed && !finalResult) {
