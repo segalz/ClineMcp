@@ -260,6 +260,8 @@ export interface ClineInvocationOptions {
   hubEnv?: Record<string, string>;
   /** Internal: starts this run's hub on first use and returns its environment (set by runCline). */
   hubProvider?: (cwd?: string) => Promise<Record<string, string> | undefined>;
+  /** Internal: the run works in a temporary worktree of a repository that is on Cline's trusted list. */
+  trustWorkspace?: boolean;
   /** Internal: owns the hub and its job across the runs of one edit execution. */
   editHub?: DedicatedHubSession;
   /** Internal: called once Cline was actually launched with the hub environment (set by runCline). */
@@ -1245,6 +1247,7 @@ async function runClineCore(input: AskClineInput, signal: AbortSignal | undefine
         const env = {
           ...process.env,
           CLINE_NO_AUTO_UPDATE: "1",
+          ...(options.trustWorkspace ? { CLINE_TRUST_WORKSPACE: "1" } : {}),
           ...(hubEnv ?? {})
         };
 

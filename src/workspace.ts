@@ -7,6 +7,7 @@ import { buildEnvironmentLine, WORKING_RULES } from "./rules.js";
 import { withCodeMap } from "./codemap.js";
 import { KILL_SETTLE_MS, PROCESS_TABLE_TIMEOUT_MS, TREE_KILL_CONFIRM_MS } from "./waits.js";
 import { subfolderOf } from "./finalcheck.js";
+import { isTrustedFolder, trustedFoldersPath } from "./trust.js";
 import { listClineProcesses, type ProcessInfo } from "./procs.js";
 import {
   defaultKillTree,
@@ -341,6 +342,8 @@ async function runWorkspace(input: AskClineWorkspaceInput, signal: AbortSignal |
   const cwdNote = relative && !directory
     ? `The folder ${relative} does not exist at HEAD; Cline ran at the repository root of the snapshot.` : undefined;
 
+  // The worktree's random name can never be on Cline's trusted list, so its source repository decides.
+  const trustWorkspace = await isTrustedFolder(repositoryRoot);
   let result: ClineResponse | undefined;
   let runError: unknown;
   try {
@@ -351,6 +354,7 @@ async function runWorkspace(input: AskClineWorkspaceInput, signal: AbortSignal |
       await withCodeMap(runCwd, input, {
         ...options,
         autoApprove: true,
+        trustWorkspace,
         cwd: runCwd,
         systemPrompt: buildWorkspaceSystemPrompt(runCwd),
         provider: input.provider,
@@ -359,6 +363,10 @@ async function runWorkspace(input: AskClineWorkspaceInput, signal: AbortSignal |
     );
   } catch (err) {
     runError = err;
+    if (!trustWorkspace && err instanceof ClineRunError && /not a trusted folder/i.test(`${err.message} ${err.stderrTail ?? ""}`)) {
+      err.notes = [...(err.notes ?? []),
+        `The source project ${path.resolve(repositoryRoot)} is not on Cline's trusted list (${trustedFoldersPath()}). Add it there, with the user's approval.`];
+    }
   }
   try {
     await cleanupWorktree(repositoryRoot, worktreePath);
